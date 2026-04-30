@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lawstatics Voice V1.0.0 Architecture Diagram</title>
+  <style>
+    :root {
+      --bg: #f5efe6;
+      --panel: #fffdf9;
+      --line: #d6c9ba;
+      --ink: #221d18;
+      --muted: #6f655a;
+      --accent: #8e3b1d;
+      --accent-soft: #f4ddd0;
+      --good: #d9f0df;
+      --warn: #f8e0d7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: linear-gradient(180deg, #fbf6ef 0%, var(--bg) 100%);
+      color: var(--ink);
+      font-family: Georgia, "Times New Roman", serif;
+      line-height: 1.5;
+    }
+    .wrap {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 32px 20px 80px;
+    }
+    h1, h2, h3 { margin-top: 0; }
+    .intro {
+      display: grid;
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+    .badge {
+      display: inline-block;
+      width: fit-content;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      background: var(--accent-soft);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-size: 0.72rem;
+    }
+    .grid {
+      display: grid;
+      gap: 16px;
+    }
+    .grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+    .grid.cols-3 { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 18px;
+      box-shadow: 0 18px 40px rgba(66, 44, 22, 0.07);
+    }
+    .lane {
+      border-left: 6px solid var(--accent);
+      padding-left: 16px;
+    }
+    .flow {
+      display: grid;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .node {
+      border: 1px dashed var(--line);
+      background: #fff9f3;
+      padding: 14px;
+    }
+    .node strong { display: block; margin-bottom: 6px; }
+    .arrow {
+      text-align: center;
+      color: var(--muted);
+      font-size: 1.1rem;
+    }
+    .good { background: var(--good); }
+    .warn { background: var(--warn); }
+    code { background: #f0e7da; padding: 2px 4px; }
+    ul { margin: 0; padding-left: 18px; }
+    .section { margin-top: 28px; }
+    .sticky-note {
+      border: 1px solid var(--line);
+      background: #fff7cd;
+      padding: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="intro">
+      <span class="badge">Lawstatics Voice V1.0.0</span>
+      <h1>System Diagram: Voice Intake for PI Law Firms</h1>
+      <p>
+        This document is the main reference artifact for the V1 codebase. It shows what happens from
+        caller input to lawyer-ready packet output, which parts are provider-controlled, which parts are
+        application-controlled, and what the law firm can configure from the dashboard.
+      </p>
+    </section>
+
+    <section class="card section">
+      <h2>1. End-to-End Flow</h2>
+      <div class="flow">
+        <div class="node"><strong>Caller</strong>Patient or lead dials the firm's Twilio number.</div>
+        <div class="arrow">?</div>
+        <div class="node"><strong>Twilio PSTN Ingress</strong>Receives the public phone call, hits the inbound webhook, and opens the media stream.</div>
+        <div class="arrow">?</div>
+        <div class="node"><strong>FastAPI Telephony Layer</strong>Creates a tenant-scoped call session, loads firm config, logs the start event, and returns TwiML.</div>
+        <div class="arrow">?</div>
+        <div class="node"><strong>Realtime Gateway</strong>Bridges the live lane between Twilio stream events and the selected voice provider adapter.</div>
+        <div class="arrow">?</div>
+        <div class="node"><strong>Provider Adapter</strong>OpenAI or Google powers the conversational front-end through a normalized internal interface.</div>
+        <div class="arrow">?</div>
+        <div class="node good"><strong>Application-Owned Parallel Lane</strong>Transcript storage, intake state reduction, deterministic rule evaluation, packet generation, and dashboard visibility happen outside the model.</div>
+        <div class="arrow">?</div>
+        <div class="node"><strong>Dashboard + Packet</strong>Lawyer or intake staff sees transcript, packet, flags, recordings, uploads, and tenant-configurable controls.</div>
+      </div>
+    </section>
+
+    <section class="grid cols-2 section">
+      <article class="card lane">
+        <h2>2. Live Lane</h2>
+        <div class="flow">
+          <div class="node"><strong>Input</strong>Twilio media stream enters <code>/v1/realtime/calls/{call_id}/media</code>.</div>
+          <div class="node"><strong>Session Context</strong>Backend injects disclosure text, firm prompt context, and current structured state.</div>
+          <div class="node"><strong>Conversation</strong>Provider asks follow-up questions and handles interruptions at the conversation layer.</div>
+          <div class="node warn"><strong>Swap Point</strong>This module is intentionally isolated so S2S can later be replaced by ASR ? LLM ? TTS.</div>
+        </div>
+      </article>
+      <article class="card lane">
+        <h2>3. Parallel Structured Lane</h2>
+        <div class="flow">
+          <div class="node"><strong>Transcript</strong>Partial and final segments are normalized and stored.</div>
+          <div class="node"><strong>State Reducer</strong><code>intake.py</code> extracts facts and patches structured state.</div>
+          <div class="node"><strong>Rules Engine</strong><code>rules.py</code> computes urgency, completeness, confidence, and next action.</div>
+          <div class="node"><strong>Packet Builder</strong><code>packets.py</code> creates the staff-facing decision packet.</div>
+        </div>
+      </article>
+    </section>
+
+    <section class="grid cols-3 section">
+      <article class="card">
+        <h2>4. Backend Modules</h2>
+        <ul>
+          <li><code>telephony.py</code>: Twilio voice webhook and status callbacks</li>
+          <li><code>realtime.py</code>: live orchestration and websocket entrypoint</li>
+          <li><code>intake.py</code>: extraction heuristics and state reduction</li>
+          <li><code>rules.py</code>: deterministic routing logic</li>
+          <li><code>packets.py</code>: post-call packet generation</li>
+          <li><code>providers.py</code>: OpenAI/Google adapter boundary</li>
+          <li><code>uploads.py</code>: signed document-link flow</li>
+          <li><code>admin.py</code>: tenant configuration endpoints</li>
+        </ul>
+      </article>
+      <article class="card">
+        <h2>5. Stored Data</h2>
+        <ul>
+          <li><code>tenant</code> and tenant config</li>
+          <li><code>call_session</code></li>
+          <li><code>call_event</code></li>
+          <li><code>transcript_segment</code></li>
+          <li><code>intake_state_snapshot</code></li>
+          <li><code>decision_packet</code></li>
+          <li><code>document_request</code></li>
+          <li><code>uploaded_document</code></li>
+        </ul>
+      </article>
+      <article class="card">
+        <h2>6. Infra Services</h2>
+        <ul>
+          <li>Twilio for PSTN ingress and SMS</li>
+          <li>OpenAI and Google for voice-provider optionality</li>
+          <li>Postgres for primary storage</li>
+          <li>Redis for queue/session/cache duties</li>
+          <li>S3-compatible storage for recordings and uploads</li>
+          <li>Next.js dashboard for operator review</li>
+        </ul>
+      </article>
+    </section>
+
+    <section class="card section">
+      <h2>7. Deterministic Control Points</h2>
+      <div class="grid cols-2">
+        <div>
+          <h3>System-controlled, not model-controlled</h3>
+          <ul>
+            <li>Urgency thresholds</li>
+            <li>Escalation keywords</li>
+            <li>Question importance settings</li>
+            <li>Provider preference per tenant</li>
+            <li>Recording disclosure text</li>
+            <li>Document-request defaults</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Firm-editable from dashboard</h3>
+          <ul>
+            <li>Intro script</li>
+            <li>Recording disclosure</li>
+            <li>Which questions matter most</li>
+            <li>What counts as high urgency</li>
+            <li>Which provider is preferred</li>
+            <li>Future routing policy hooks</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="card section">
+      <h2>8. Call Event Timeline</h2>
+      <div class="flow">
+        <div class="node"><strong>call.started</strong>Session created from inbound webhook.</div>
+        <div class="node"><strong>call.answered</strong>Call accepted and connected.</div>
+        <div class="node"><strong>media.connected</strong>Realtime websocket or stream started.</div>
+        <div class="node"><strong>transcript.partial / transcript.final</strong>Caller and assistant speech gets normalized.</div>
+        <div class="node"><strong>state.updated</strong>Structured facts change.</div>
+        <div class="node"><strong>rule.evaluated</strong>Urgency/completeness/confidence recalculated.</div>
+        <div class="node"><strong>escalation.triggered</strong>Raised when deterministic high-urgency conditions are met.</div>
+        <div class="node"><strong>packet.generated</strong>Post-call packet stored for review.</div>
+        <div class="node"><strong>document.requested / document.uploaded</strong>Follow-up evidence flow.</div>
+      </div>
+    </section>
+
+    <section class="grid cols-2 section">
+      <article class="card">
+        <h2>9. Lawyer / Firm Controls</h2>
+        <ul>
+          <li>Edit question importance and enable/disable questions</li>
+          <li>Switch provider preference between OpenAI and Google</li>
+          <li>Change intro and recording language</li>
+          <li>Tune escalation keywords and severe-injury triggers</li>
+          <li>Review packet, transcript, state, events, and uploads together</li>
+        </ul>
+      </article>
+      <article class="card">
+        <h2>10. Why the Architecture Looks This Way</h2>
+        <ul>
+          <li>S2S is prioritized for live feel and interruption handling.</li>
+          <li>Observability is preserved through external logs and state snapshots.</li>
+          <li>Business logic is outside the model so policy changes are explainable.</li>
+          <li>Provider swap cost is kept low through a normalized adapter layer.</li>
+        </ul>
+      </article>
+    </section>
+
+    <section class="sticky-note section">
+      <strong>Editing rule for future versions:</strong>
+      If you want to change how the assistant behaves, start with <code>prompts.py</code>, <code>intake.py</code>,
+      <code>rules.py</code>, and this diagram. Those are the core product-shaping files in V1.
+    </section>
+  </div>
+</body>
+</html>

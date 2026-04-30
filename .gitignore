@@ -1,0 +1,68 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+build/
+dist/
+develop-eggs/
+*.egg
+.pytest_cache/
+.coverage
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials/
+
+# Customer / PII data — never commit
+*leads*.csv
+*leads*.xlsx
+*outreach_tracker*
+ALL_EMAILS*
+NEEDS_EMAIL*
+SEND_NOW*
+individual_emails/
+stage*_enriched_leads.csv
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+chroma/
+chroma_data/
+
+# Models
+*.gguf
+*.bin
+*.safetensors
+
+# Node / Next.js
+node_modules/
+.next/
+.turbo/
+out/
+dist/
+build/
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp

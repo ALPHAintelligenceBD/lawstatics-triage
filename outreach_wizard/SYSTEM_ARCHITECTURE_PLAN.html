@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Outreach Wizard: System Architecture Plan</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            color: #1f2937;
+            max-width: 1100px;
+            margin: 0 auto;
+            padding: 2rem;
+            background-color: #f3f4f6;
+        }
+
+        h1, h2, h3 {
+            color: #111827;
+        }
+
+        .container {
+            background: #ffffff;
+            padding: 2rem 2.5rem;
+            border-radius: 10px;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
+        }
+
+        .mermaid {
+            background: #ffffff;
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            padding: 1rem;
+            margin: 1.25rem 0;
+            display: flex;
+            justify-content: center;
+        }
+
+        code {
+            background: #f3f4f6;
+            border-radius: 4px;
+            padding: 0.1rem 0.35rem;
+            font-family: Consolas, Monaco, "Andale Mono", monospace;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background: #f9fafb;
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            padding: 1rem;
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 1rem 0 1.5rem 0;
+        }
+
+        th, td {
+            border: 1px solid #e5e7eb;
+            padding: 0.75rem;
+            text-align: left;
+            vertical-align: top;
+        }
+
+        th {
+            background: #f9fafb;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <script>
+        mermaid.initialize({
+            startOnLoad: true,
+            theme: "default",
+            securityLevel: "loose"
+        });
+    </script>
+</head>
+<body>
+    <div class="container">
+        <h1>Outreach Wizard: System Architecture Plan</h1>
+        <p>
+            This plan maps the software flow and logic flow for <strong>Outreach Wizard</strong> based on the current code:
+            <code>app.py</code>, <code>db.py</code>, <code>email_sender.py</code>, <code>config.py</code>,
+            <code>static/app.js</code>, and <code>tests/test_e2e.py</code>.
+        </p>
+
+        <hr>
+
+        <h2>1. High-Level User Journey</h2>
+        <p>
+            The app operates as a deterministic send console on top of SQLite. External tooling prepares drafts,
+            then operators process each draft one-by-one (send, skip, or save edits).
+        </p>
+
+        <div class="mermaid">
+            flowchart TD
+            A["External pipeline writes firms rows<br/>email_status='drafted'"] --> B["Run FastAPI app"]
+            B --> C["Startup: init_db() ensures schema exists"]
+            C --> D["Frontend boot: GET /api/stats + GET /api/queue"]
+            D --> E{Queue has firms?}
+            E -->|No| F["Show queue-empty state"]
+            E -->|Yes| G["Render current firm context + draft"]
+
+            G --> H{Operator action}
+            H -->|Save edits| I["POST /api/regen/{firm_id}"]
+            I --> J["db.update_draft(subject, body)"]
+            J --> G
+
+            H -->|Skip| K["POST /api/skip/{firm_id}"]
+            K --> L["db.mark_skipped()<br/>firms.email_status='skipped'<br/>insert skip_log row"]
+            L --> M["Advance to next firm"]
+
+            H -->|Send| N["POST /api/send/{firm_id}"]
+            N --> O{"get_firm() exists?"}
+            O -->|No| P["404 firm not found"]
+            O -->|Yes| Q{"is_already_sent(email)?"}
+            Q -->|Yes| R["409 duplicate blocked"]
+            Q -->|No| S["email_sender.send_email(...)"]
+            S --> T{"SMTP success?"}
+            T -->|No| U["500 send failed<br/>stay on current firm"]
+            T -->|Yes| V["db.mark_sent()<br/>firms.email_status='sent'<br/>insert sent_log row"]
+            V --> M
+            R --> M
+
+            M --> W{More local queue items?}
+            W -->|Yes| G
+            W -->|No| D
+        </div>
+
+        <hr>
+
+        <h2>2. Core Workflows Explained</h2>
+
+        <h3>A. API Orchestration (<code>app.py</code>)</h3>
+        <ol>
+            <li><strong>Startup guard:</strong> <code>@app.on_event("startup")</code> calls <code>init_db()</code>.</li>
+            <li><strong>Read endpoints:</strong> <code>/api/queue</code>, <code>/api/stats</code>, <code>/api/firm/{id}</code>.</li>
+            <li><strong>Write endpoints:</strong> <code>/api/send/{id}</code>, <code>/api/skip/{id}</code>, <code>/api/regen/{id}</code>.</li>
+            <li><strong>Export endpoint:</strong> <code>/api/export</code> streams CSV from <code>sent_log</code>.</li>
+            <li><strong>Static hosting:</strong> FastAPI mounts <code>static/</code> at root for the browser UI.</li>
+        </ol>
+
+        <h3>B. Database Logic and State Transitions (<code>db.py</code>)</h3>
+        <ol>
+            <li><strong>Queue query:</strong> only rows with <code>email_status='drafted'</code> and email not present in <code>sent_log</code>.</li>
+            <li><strong>Dedup check:</strong> <code>is_already_sent(email)</code> reads <code>sent_log</code> as an immutable guard.</li>
+            <li><strong>Send write path:</strong> <code>mark_sent()</code> inserts into <code>sent_log</code> and updates <code>firms.email_status='sent'</code> in one transaction.</li>
+            <li><strong>Skip write path:</strong> <code>mark_skipped()</code> inserts into <code>skip_log</code> and updates <code>firms.email_status='skipped'</code>.</li>
+            <li><strong>Edit write path:</strong> <code>update_draft()</code> updates <code>draft_subject</code> and <code>draft_body</code>.</li>
+        </ol>
+
+        <h3>C. Frontend Session Controller (<code>static/app.js</code>)</h3>
+        <ol>
+            <li>Boot sequence runs <code>loadStats()</code> then <code>loadQueue()</code>.</li>
+            <li>Holds current server queue in memory (<code>queue</code> array + <code>idx</code> pointer).</li>
+            <li>Renders context from <code>raw_fields</code> and <code>derived_fields</code> JSON.</li>
+            <li>Handles send/skip/save actions and keyboard shortcuts (<code>Enter</code>, <code>S</code>, <code>R</code>, <code>E</code>).</li>
+            <li>On queue exhaustion, re-fetches from API to stay synchronized with database state.</li>
+        </ol>
+
+        <h3>D. SMTP Dispatch Layer (<code>email_sender.py</code>)</h3>
+        <ol>
+            <li>Builds MIME email with <code>From</code>, <code>To</code>, and <code>Subject</code>.</li>
+            <li>Connects via <code>smtplib.SMTP</code>, upgrades with <code>starttls()</code>, then authenticates.</li>
+            <li>Returns structured result: <code>{ success: true/false, error: ... }</code> used by API control flow.</li>
+        </ol>
+
+        <h3>E. Test-Backed Behavior (<code>tests/test_e2e.py</code>)</h3>
+        <ol>
+            <li>Validates schema creation and endpoint behavior using isolated temp databases.</li>
+            <li>Confirms dedup behavior: second send attempt returns <code>409</code>, and queue excludes previously sent emails.</li>
+            <li>Confirms skip/send/regen/export logic and stats consistency.</li>
+        </ol>
+
+        <hr>
+
+        <h2>3. Internal Architecture and Data Flow</h2>
+        <div class="mermaid">
+            flowchart LR
+            Browser["Browser UI<br/>static/index.html + static/app.js"] -->|HTTP JSON| API["FastAPI app<br/>app.py"]
+            API -->|SQL via db.py| DB["SQLite<br/>DB_PATH"]
+            API --> SMTP["SMTP provider"]
+
+            subgraph Tables
+            F["firms"]
+            S["sent_log"]
+            K["skip_log"]
+            V["validation_log"]
+            end
+
+            DB --> F
+            DB --> S
+            DB --> K
+            DB --> V
+
+            API --> CFG["config.py<br/>env settings"]
+            SMTP --> OUT["Recipient mailbox"]
+        </div>
+
+        <hr>
+
+        <h2>4. Critical Sequence Flows</h2>
+
+        <h3>A. Send Flow (Success + Failures)</h3>
+        <div class="mermaid">
+            sequenceDiagram
+            participant User as Operator
+            participant UI as Browser (app.js)
+            participant API as FastAPI (/api/send)
+            participant DB as SQLite (db.py)
+            participant SMTP as SMTP server
+
+            User->>UI: Click Send / press Enter
+            UI->>API: POST /api/send/{firm_id}
+            API->>DB: get_firm(firm_id)
+            alt Firm missing
+                API-->>UI: 404
+            else Firm exists
+                API->>DB: is_already_sent(email)
+                alt Duplicate found
+                    API-->>UI: 409 Conflict
+                else Not duplicate
+                    API->>SMTP: send_email(to, subject, body)
+                    alt SMTP error
+                        API-->>UI: 500 error detail
+                    else SMTP success
+                        API->>DB: mark_sent(...)
+                        API-->>UI: 200 {ok:true}
+                    end
+                end
+            end
+        </div>
+
+        <h3>B. Skip and Edit Flows</h3>
+        <div class="mermaid">
+            sequenceDiagram
+            participant User as Operator
+            participant UI as Browser (app.js)
+            participant API as FastAPI
+            participant DB as SQLite
+
+            User->>UI: Press S (skip)
+            UI->>API: POST /api/skip/{firm_id}
+            API->>DB: mark_skipped(...)
+            API-->>UI: 200 {ok:true}
+
+            User->>UI: Edit draft + press R
+            UI->>API: POST /api/regen/{firm_id}
+            API->>DB: update_draft(subject, body)
+            API-->>UI: 200 {ok:true, subject, body}
+        </div>
+
+        <hr>
+
+        <h2>5. Data Model Map</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Table</th>
+                    <th>Role in flow</th>
+                    <th>Fields that drive logic</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><code>firms</code></td>
+                    <td>Primary work queue + draft content + status lifecycle.</td>
+                    <td><code>email</code> (unique), <code>draft_subject</code>, <code>draft_body</code>, <code>email_status</code>, <code>raw_fields</code>, <code>derived_fields</code></td>
+                </tr>
+                <tr>
+                    <td><code>sent_log</code></td>
+                    <td>Immutable send history used for duplicate prevention.</td>
+                    <td><code>firm_id</code>, <code>email</code>, <code>subject</code>, <code>body_sent</code>, <code>sent_at</code></td>
+                </tr>
+                <tr>
+                    <td><code>skip_log</code></td>
+                    <td>Audit trail for manually skipped rows.</td>
+                    <td><code>firm_id</code>, <code>email</code>, <code>skipped_at</code>, <code>reason</code>, <code>requeued</code></td>
+                </tr>
+                <tr>
+                    <td><code>validation_log</code></td>
+                    <td>Stores quality outputs from upstream validation stage.</td>
+                    <td><code>issues_found</code>, <code>corrections</code>, <code>verdict</code>, <code>checked_at</code></td>
+                </tr>
+            </tbody>
+        </table>
+
+        <hr>
+
+        <h2>6. State Logic</h2>
+        <p>
+            Sending behavior is deterministic and status-driven. The frontend never changes canonical state directly;
+            state transitions happen only through backend endpoints.
+        </p>
+
+        <div class="mermaid">
+            stateDiagram-v2
+            [*] --> pending
+            pending --> drafted: external drafting pipeline
+            drafted --> sent: POST /api/send success
+            drafted --> skipped: POST /api/skip
+            skipped --> drafted: optional external re-queue
+            sent --> [*]
+            skipped --> [*]
+        </div>
+
+        <hr>
+
+        <h2>7. API Surface</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Endpoint</th>
+                    <th>Purpose</th>
+                    <th>Key status codes</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><code>GET /api/queue</code></td>
+                    <td>Returns sendable drafted firms, dedup-filtered against <code>sent_log</code>.</td>
+                    <td><code>200</code></td>
+                </tr>
+                <tr>
+                    <td><code>GET /api/stats</code></td>
+                    <td>Returns counters: <code>{total, sent, skipped, queued}</code>.</td>
+                    <td><code>200</code></td>
+                </tr>
+                <tr>
+                    <td><code>GET /api/firm/{id}</code></td>
+                    <td>Returns one firm by id.</td>
+                    <td><code>200</code>, <code>404</code></td>
+                </tr>
+                <tr>
+                    <td><code>POST /api/send/{id}</code></td>
+                    <td>Lookup -> dedup check -> SMTP send -> persist sent log.</td>
+                    <td><code>200</code>, <code>404</code>, <code>409</code>, <code>500</code></td>
+                </tr>
+                <tr>
+                    <td><code>POST /api/skip/{id}</code></td>
+                    <td>Persist skip and remove from queue.</td>
+                    <td><code>200</code>, <code>404</code></td>
+                </tr>
+                <tr>
+                    <td><code>POST /api/regen/{id}</code></td>
+                    <td>Save edited draft text only (no LLM call currently).</td>
+                    <td><code>200</code>, <code>404</code></td>
+                </tr>
+                <tr>
+                    <td><code>GET /api/export</code></td>
+                    <td>CSV export of sent history for audit/reporting.</td>
+                    <td><code>200</code> (<code>text/csv</code>)</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <hr>
+
+        <h2>8. Logic Guardrails and Extension Points</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Item</th>
+                    <th>Current implementation</th>
+                    <th>Impact</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Duplicate prevention</td>
+                    <td>Queue-level SQL exclusion + send-time <code>is_already_sent()</code> check.</td>
+                    <td>Blocks double send even if row status is reset to drafted.</td>
+                </tr>
+                <tr>
+                    <td>Write consistency</td>
+                    <td><code>mark_sent()</code> and <code>mark_skipped()</code> each commit both log + status update together.</td>
+                    <td>Avoids partial state updates.</td>
+                </tr>
+                <tr>
+                    <td>Error isolation</td>
+                    <td>SMTP errors return <code>500</code> and do not change firm status.</td>
+                    <td>Operator can retry or skip without data corruption.</td>
+                </tr>
+                <tr>
+                    <td>LLM regeneration</td>
+                    <td><code>/api/regen</code> currently persists manual edits only.</td>
+                    <td>Safe baseline now; can later swap in <code>llm_engine.py</code> at this endpoint.</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <pre><code>Operator flow summary:
+1) Populate firms as drafted via upstream pipeline
+2) Open UI and process queue deterministically (send/skip/edit)
+3) Use /api/export for sent audit log
+4) Re-queue skipped firms externally when needed</code></pre>
+    </div>
+</body>
+</html>

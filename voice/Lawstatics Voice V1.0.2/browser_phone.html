@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lawstatics — Client Test Phone</title>
+  <script src="https://unpkg.com/@twilio/voice-sdk@2.10.2/dist/twilio.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0f0f11;
+      color: #e8e3da;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+    }
+
+    .phone {
+      background: #1a1a1f;
+      border: 1px solid #2a2a35;
+      border-radius: 20px;
+      padding: 40px 32px;
+      width: 340px;
+      text-align: center;
+      box-shadow: 0 40px 80px rgba(0, 0, 0, 0.6);
+    }
+
+    .label {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: #5a5570;
+      margin-bottom: 8px;
+    }
+
+    .title {
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: #c8c0d8;
+      margin-bottom: 32px;
+    }
+
+    .status-ring {
+      width: 90px;
+      height: 90px;
+      border-radius: 50%;
+      margin: 0 auto 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 2.2rem;
+      transition: background 0.4s, box-shadow 0.4s;
+      background: #22222a;
+      box-shadow: 0 0 0 0 rgba(120, 80, 220, 0);
+    }
+
+    .status-ring.ready {
+      background: #1e2a1e;
+    }
+
+    .status-ring.connecting {
+      background: #2a2220;
+      box-shadow: 0 0 0 12px rgba(200, 130, 60, 0.15);
+    }
+
+    .status-ring.live {
+      background: #1c2a20;
+      box-shadow: 0 0 0 14px rgba(60, 200, 100, 0.15);
+      animation: pulse 1.8s infinite;
+    }
+
+    .status-ring.error {
+      background: #2a1c1c;
+    }
+
+    @keyframes pulse {
+
+      0%,
+      100% {
+        box-shadow: 0 0 0 14px rgba(60, 200, 100, 0.12);
+      }
+
+      50% {
+        box-shadow: 0 0 0 22px rgba(60, 200, 100, 0.04);
+      }
+    }
+
+    #status-text {
+      font-size: 0.85rem;
+      color: #7a7090;
+      margin-bottom: 36px;
+      min-height: 20px;
+    }
+
+    .btn {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.2s, transform 0.1s;
+      margin-bottom: 10px;
+    }
+
+    .btn:disabled {
+      opacity: 0.3;
+      cursor: not-allowed;
+    }
+
+    .btn:not(:disabled):active {
+      transform: scale(0.97);
+    }
+
+    .btn-call {
+      background: #3a8c4a;
+      color: #fff;
+    }
+
+    .btn-hangup {
+      background: #8c3a3a;
+      color: #fff;
+    }
+
+    .log {
+      margin-top: 24px;
+      background: #111114;
+      border-radius: 8px;
+      padding: 12px;
+      text-align: left;
+      font-size: 0.72rem;
+      color: #5a5570;
+      max-height: 140px;
+      overflow-y: auto;
+      font-family: monospace;
+    }
+
+    .log p {
+      margin-bottom: 4px;
+    }
+
+    .log .ok {
+      color: #4aaa5a;
+    }
+
+    .log .err {
+      color: #aa4a4a;
+    }
+
+    .log .inf {
+      color: #7090aa;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="phone">
+    <p class="label">Lawstatics Voice</p>
+    <p class="title">Client Test Phone</p>
+
+    <div class="status-ring" id="ring">📵</div>
+    <p id="status-text">Initialising…</p>
+
+    <button class="btn btn-call" id="btn-call" onclick="makeCall()" disabled>📞 Call the Firm</button>
+    <button class="btn btn-hangup" id="btn-hangup" onclick="hangUp()" disabled>🔴 Hang Up</button>
+
+    <div class="log" id="log"></div>
+  </div>
+
+  <script>
+    const API_BASE = "http://localhost:8000";
+    let device, conn;
+
+    function log(msg, cls = "inf") {
+      const el = document.getElementById("log");
+      const p = document.createElement("p");
+      p.className = cls;
+      p.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      el.prepend(p);
+    }
+
+    function setRing(state, icon) {
+      const r = document.getElementById("ring");
+      r.className = "status-ring " + state;
+      r.textContent = icon;
+    }
+
+    async function setup() {
+      try {
+        log("Fetching Twilio token…");
+        const res = await fetch(`${API_BASE}/v1/telephony/twilio/token`, { method: "POST" });
+        if (!res.ok) throw new Error(`Token fetch failed: ${res.status}`);
+        const { token } = await res.json();
+
+        device = new Twilio.Device(token, { codecPreferences: ["pcmu", "opus"], logLevel: 1 });
+
+        device.on("registered", () => {
+          setRing("ready", "📱");
+          document.getElementById("status-text").textContent = "Ready — press Call to start";
+          document.getElementById("btn-call").disabled = false;
+          log("Device ready", "ok");
+        });
+
+        device.on("error", (err) => {
+          setRing("error", "⚠️");
+          document.getElementById("status-text").textContent = "Error: " + err.message;
+          log("Error: " + err.message, "err");
+        });
+
+        device.on("incoming", (call) => {
+          conn = call;
+          call.accept();
+        });
+
+        await device.register();
+      } catch (err) {
+        setRing("error", "⚠️");
+        document.getElementById("status-text").textContent = "Setup failed — is the backend running?";
+        log("Setup failed: " + err.message, "err");
+      }
+    }
+
+    async function makeCall() {
+      if (!device) return;
+      setRing("connecting", "⏳");
+      document.getElementById("status-text").textContent = "Connecting…";
+      document.getElementById("btn-call").disabled = true;
+      log("Dialling…");
+      try {
+        conn = await device.connect({ params: { To: "lawstatics-voice" } });
+
+        conn.on("accept", () => {
+          setRing("live", "🎙️");
+          document.getElementById("status-text").textContent = "Connected — speak now";
+          document.getElementById("btn-hangup").disabled = false;
+          log("Call connected", "ok");
+        });
+
+        conn.on("disconnect", () => {
+          conn = null;
+          setRing("ready", "📱");
+          document.getElementById("status-text").textContent = "Call ended";
+          document.getElementById("btn-call").disabled = false;
+          document.getElementById("btn-hangup").disabled = true;
+          log("Call disconnected");
+        });
+
+        conn.on("error", (err) => {
+          log("Call error: " + err.message, "err");
+        });
+      } catch (err) {
+        log("Connect failed: " + err.message, "err");
+        document.getElementById("btn-call").disabled = false;
+        setRing("ready", "📱");
+      }
+    }
+
+    function hangUp() {
+      if (device) device.disconnectAll();
+    }
+
+    setup();
+  </script>
+</body>
+
+</html>

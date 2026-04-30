@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lawstatics Voice — Architectural Diagram [V1.0.1]</title>
+    <link
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700&display=swap"
+        rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <style>
+        :root {
+            --bg-dark: #0f111a;
+            --bg-card: #161925;
+            --border: #2d3148;
+            --accent-green: #22c55e;
+            --accent-blue: #3b82f6;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: var(--bg-dark);
+            color: var(--text-main);
+            padding: 40px;
+            line-height: 1.6;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            font-size: 2.2rem;
+            margin-bottom: 20px;
+            color: #fff;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 20px;
+        }
+
+        .version-badge {
+            background: rgba(34, 197, 94, 0.2);
+            color: var(--accent-green);
+            padding: 4px 12px;
+            border-radius: 6px;
+            font-size: 1rem;
+            font-family: 'JetBrains Mono', monospace;
+            border: 1px solid var(--accent-green);
+        }
+
+        .section {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 30px;
+            margin-bottom: 40px;
+        }
+
+        h2 {
+            font-size: 1.4rem;
+            color: var(--accent-blue);
+            margin-top: 0;
+            margin-bottom: 20px;
+        }
+
+        .diagram-container {
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 20px;
+            overflow-x: auto;
+        }
+
+        .code-block {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+            background: #000;
+            color: #d1d5db;
+            padding: 15px;
+            border-radius: 6px;
+            margin-bottom: 15px;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h1>Lawstatics Voice <span class="version-badge">V1.0.1 Architecture</span></h1>
+        <p style="color: var(--text-muted); margin-bottom: 40px;">
+            The "Serverless" Telephony Pivot. Twilio and raw WebSockets were completely stripped out of the Python
+            codebase. Vapi.ai was introduced to handle the audio edge network, and the Python backend transitioned into
+            a lightweight REST API receiving structured webhook payloads. Added email and UI notifications capability.
+        </p>
+
+        <div class="section">
+            <h2>1. Infrastructure Map (The "Edge Telephony" Pattern)</h2>
+            <div class="diagram-container">
+                <div class="mermaid">
+                    graph LR
+                    %% Styles
+                    classDef external fill:#1e2235,stroke:#ef4444,color:#fff
+                    classDef backend fill:#161925,stroke:#22c55e,color:#fff
+                    classDef db fill:#0f111a,stroke:#f59e0b,color:#fff
+                    classDef caller fill:#0f111a,stroke:#3b82f6,color:#fff
+
+                    %% Nodes
+                    Caller((Caller Web/Phone)):::caller
+
+                    subgraph Vapi Cloud Layer
+                    Vapi["Vapi Session Manager"]:::external
+                    Deepgram["Deepgram (STT)"]:::external
+                    GPT["OpenAI (Realtime LLM)"]:::external
+                    end
+
+                    FastAPI["FastAPI Backend<br />(vapi_webhook.py)"]:::backend
+                    Postgres[(PostgreSQL)]:::db
+                    SMTP[SMTP Email Server]:::external
+
+                    %% Connections
+                    Caller <-->|WSS/Audio| Vapi
+                        Vapi <--> Deepgram
+                            Vapi <--> GPT
+
+                                Vapi -->|POST JSON Webhooks| FastAPI
+                                FastAPI -->|Extract Intake/Rules| Postgres
+                                FastAPI -->|notifications.py| SMTP
+                </div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>2. Technical Changes from V1.0.0</h2>
+            <div class="grid">
+                <div>
+                    <h3>Files Removed (Deprecated)</h3>
+                    <div class="code-block">
+                        - apps/api/_legacy_telephony.py (Twilio router)
+                        - apps/api/_legacy_realtime.py (WebSocket loop)
+                    </div>
+                    <h3>New Capabilities Added</h3>
+                    <div class="code-block">
+                        + apps/api/vapi_webhook.py
+                        (Handles transcript, status-update, end-of-call)
+                        + apps/api/notifications.py
+                        (Email dispatches triggered on packet generation)
+                    </div>
+                </div>
+                <div>
+                    <h3>Architectural Improvements</h3>
+                    <div class="code-block">
+                        1. Lower Backend Load
+                        Python no longer streams bytes. It only wakes up
+                        for < 10ms to process a JSON transcript. 2. Native WebRTC Frontends Vapi enabled
+                            `test_voice.html`, allowing browser microphone calls without a PSTN phone number. 3.
+                            Stability If the backend crashes, the call stays alive via Vapi. </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <script>
+            mermaid.initialize({ theme: 'dark', fontFamily: 'JetBrains Mono, monospace' });
+        </script>
+</body>
+
+</html>

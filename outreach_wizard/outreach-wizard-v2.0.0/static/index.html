@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Outreach Wizard V2.0.0</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <h1>Outreach Wizard V2.0.0</h1>
+      <p>Stage 3 send console for verified outreach batches.</p>
+    </header>
+
+    <section class="card">
+      <h2>1. Sender Profiles</h2>
+      <form id="sender-form" class="grid two">
+        <label>Name <input name="name" required /></label>
+        <label>From Name <input name="from_name" required /></label>
+        <label>From Email <input type="email" name="from_email" required /></label>
+        <label>SMTP Host <input name="smtp_host" placeholder="smtp.gmail.com" required /></label>
+        <label>SMTP Port <input type="number" name="smtp_port" value="587" required /></label>
+        <label>SMTP User <input name="smtp_user" required /></label>
+        <label class="span-2">SMTP Password / App Password <input name="smtp_password" type="password" required /></label>
+        <label><input type="checkbox" name="use_tls" checked /> Use TLS</label>
+        <label><input type="checkbox" name="is_active" checked /> Active</label>
+        <button type="submit" class="btn span-2">Create Sender</button>
+      </form>
+      <div id="senders-list" class="table-wrap"></div>
+    </section>
+
+    <section class="card">
+      <h2>2. Import Verified Stage 2 CSV</h2>
+      <form id="import-form" class="grid two">
+        <label>Run Name <input name="run_name" placeholder="Q2 PI outreach batch" /></label>
+        <label>Sender
+          <select name="sender_id" id="import-sender" required></select>
+        </label>
+        <label>Cadence Min (sec) <input type="number" name="cadence_min_sec" value="15" min="1" required /></label>
+        <label>Cadence Max (sec) <input type="number" name="cadence_max_sec" value="30" min="1" required /></label>
+        <label>Daily Cap <input type="number" name="daily_cap" value="50" min="1" required /></label>
+        <label>CSV File <input type="file" name="file" accept=".csv" required /></label>
+        <button type="submit" class="btn span-2">Import Stage 2 CSV</button>
+      </form>
+      <pre id="import-result" class="mono"></pre>
+    </section>
+
+    <section class="card">
+      <h2>3. Run Controls</h2>
+      <form id="run-controls" class="grid three">
+        <label>Run ID <input type="number" id="run-id" min="1" required /></label>
+        <button type="button" data-action="validation">Validation</button>
+        <button type="button" data-action="confirm">Confirm Batch</button>
+        <button type="button" data-action="start">Start</button>
+        <button type="button" data-action="pause">Pause</button>
+        <button type="button" data-action="resume">Resume</button>
+        <button type="button" data-action="stop">Stop</button>
+        <button type="button" data-action="status">Status</button>
+        <button type="button" data-action="attempts">Attempts</button>
+        <button type="button" data-action="export">Export CSV</button>
+      </form>
+      <pre id="run-result" class="mono"></pre>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
+

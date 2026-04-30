@@ -1,0 +1,4 @@
+first_name,email,context_bundle,draft_subject,draft_body,review_status,review_summary,sources
+Alyssa,alyssa@examplelaw.com,"PI intake manager in Phoenix","Quick idea to reduce intake lag","Hi Alyssa, I noticed your intake ops likely prioritize response speed. We built a workflow that reduces missed first-response windows.","pass","Context and draft are relevant and safe","https://example.com/source1"
+Daniel,daniel@examplelaw.com,"Managing partner in Orlando","Intro about conversion lift","Hi Daniel, sharing an idea focused on conversion visibility for PI teams.","fail","Insufficient source confidence for role match","https://example.com/source2"
+

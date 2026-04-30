@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lawstatics Voice — Architectural Diagram [V1.0.0]</title>
+    <link
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700&display=swap"
+        rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <style>
+        :root {
+            --bg-dark: #0f111a;
+            --bg-card: #161925;
+            --border: #2d3148;
+            --accent-blue: #3b82f6;
+            --accent-purple: #a855f7;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: var(--bg-dark);
+            color: var(--text-main);
+            padding: 40px;
+            line-height: 1.6;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            font-size: 2.2rem;
+            margin-bottom: 20px;
+            color: #fff;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 20px;
+        }
+
+        .version-badge {
+            background: rgba(168, 85, 247, 0.2);
+            color: var(--accent-purple);
+            padding: 4px 12px;
+            border-radius: 6px;
+            font-size: 1rem;
+            font-family: 'JetBrains Mono', monospace;
+            border: 1px solid var(--accent-purple);
+        }
+
+        .section {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 30px;
+            margin-bottom: 40px;
+        }
+
+        h2 {
+            font-size: 1.4rem;
+            color: var(--accent-blue);
+            margin-top: 0;
+            margin-bottom: 20px;
+        }
+
+        .diagram-container {
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 20px;
+            overflow-x: auto;
+        }
+
+        .code-block {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+            background: #000;
+            color: #d1d5db;
+            padding: 15px;
+            border-radius: 6px;
+            margin-bottom: 15px;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h1>Lawstatics Voice <span class="version-badge">V1.0.0 Architecture</span></h1>
+        <p style="color: var(--text-muted); margin-bottom: 40px;">
+            The foundational build. This version utilized Twilio for telephony handling and the FastAPI backend directly
+            managed raw audio WebSocket connections (WSS) between the caller and OpenAI's Realtime API.
+        </p>
+
+        <div class="section">
+            <h2>1. Infrastructure Map (The "Audio Triangulation" Pattern)</h2>
+            <p style="color: var(--text-muted); margin-bottom: 20px;">
+                In V1.0.0, the Python backend acted as an intensive middleman, responsible for managing two simultaneous
+                WebSocket sessions per call and relaying base64 PCMU audio chunks back and forth.
+            </p>
+            <div class="diagram-container">
+                <div class="mermaid">
+                    graph TD
+                    %% Styles
+                    classDef external fill:#1e2235,stroke:#ef4444,color:#fff
+                    classDef backend fill:#161925,stroke:#22c55e,color:#fff
+                    classDef db fill:#0f111a,stroke:#f59e0b,color:#fff
+                    classDef caller fill:#0f111a,stroke:#3b82f6,color:#fff
+
+                    %% Nodes
+                    Caller((Caller Phone)):::caller
+                    Twilio["Twilio Voice API<br />(TwiML Webhook)"]:::external
+                    FastAPI["FastAPI Backend<br />(telephony.py / realtime.py)"]:::backend
+                    OpenAI["OpenAI Realtime API<br />(gpt-4o-realtime)"]:::external
+                    Postgres[(PostgreSQL)]:::db
+
+                    %% Connections
+                    Caller -- PSTN --> Twilio
+                    Twilio -- POST /v1/twilio/incoming --> FastAPI
+                    FastAPI -- Return <Connect>
+                        <Stream> --> Twilio
+                            Twilio <-->|WSS Audio 8kHz| FastAPI
+                                FastAPI <-->|WSS Audio 24kHz| OpenAI
+                                    FastAPI --> SQLAlchemy --> Postgres
+                </div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>2. Technical Specifications & Limitations</h2>
+            <div class="grid">
+                <div>
+                    <h3>Key Components</h3>
+                    <div class="code-block">
+                        apps/api/telephony.py
+                        - Handles Twilio incoming call
+                        - Returns Twilio XML (TwiML) instructions
+
+                        apps/api/realtime.py
+                        - Handles concurrent WSS sessions
+                        - Manages audio format conversions
+                        - Intercepts OpenAI functions (tool_calls)
+                    </div>
+                </div>
+                <div>
+                    <h3>Major Bottlenecks (Why we moved to V1.0.1)</h3>
+                    <div class="code-block">
+                        1. Audio Latency
+                        Twilio -> Server -> OpenAI -> Server -> Twilio
+                        Created a 3.5s+ conversation lag.
+
+                        2. Concurrency Issues
+                        Python's GIL is not ideal for streaming
+                        thousands of tiny audio bytes per second.
+
+                        3. Error Handling
+                        If the WSS drops for 1ms, the call hangs up.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        mermaid.initialize({ theme: 'dark', fontFamily: 'JetBrains Mono, monospace' });
+    </script>
+</body>
+
+</html>

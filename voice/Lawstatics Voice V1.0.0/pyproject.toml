@@ -1,0 +1,24 @@
+[project]
+name = "lawstatics-voice-v1"
+version = "1.0.0"
+description = "Compact V1 voice intake implementation for PI law firms."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn>=0.32.0",
+  "twilio>=9.0.0",
+  "websockets>=12.0",
+  "python-dotenv>=1.0.0",
+  "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = [
+  "apps",
+]

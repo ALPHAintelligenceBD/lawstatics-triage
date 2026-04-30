@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Outreach Wizard: System Architecture</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            max-width: 1080px;
+            margin: 0 auto;
+            padding: 2rem;
+            background-color: #f8f9fa;
+        }
+
+        h1, h2, h3 {
+            color: #1f2937;
+        }
+
+        .container {
+            background-color: white;
+            padding: 2rem 2.5rem;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+        }
+
+        .mermaid {
+            background-color: #fff;
+            padding: 1rem;
+            margin: 1.25rem 0;
+            border: 1px solid #e5e7eb;
+            border-radius: 6px;
+            display: flex;
+            justify-content: center;
+        }
+
+        code {
+            background-color: #f3f4f6;
+            padding: 0.15rem 0.35rem;
+            border-radius: 4px;
+            font-family: Consolas, Monaco, "Andale Mono", monospace;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background-color: #f9fafb;
+            padding: 1rem;
+            border-radius: 6px;
+            overflow-x: auto;
+            border: 1px solid #e5e7eb;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 1rem 0 1.5rem 0;
+        }
+
+        th, td {
+            border: 1px solid #e5e7eb;
+            padding: 0.7rem;
+            text-align: left;
+            vertical-align: top;
+        }
+
+        th {
+            background-color: #f9fafb;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <script>
+        mermaid.initialize({
+            startOnLoad: true,
+            theme: "default",
+            securityLevel: "loose"
+        });
+    </script>
+</head>
+<body>
+    <div class="container">
+        <h1>Outreach Wizard: System Architecture</h1>
+        <p>
+            This document maps how <strong>Outreach Wizard</strong> works end-to-end: data flow, API flow, logic flow,
+            dedup safeguards, and send/skip behavior. It is based on the actual code in
+            <code>app.py</code>, <code>db.py</code>, <code>email_sender.py</code>, and <code>static/app.js</code>.
+        </p>
+
+        <hr>
+
+        <h2>1. High-Level User Journey</h2>
+        <p>
+            The system has two broad parts: (1) pre-send drafting pipeline that populates the database, and
+            (2) a deterministic send console where each draft is sent, skipped, or edited.
+        </p>
+
+        <div class="mermaid">
+            flowchart TD
+            A["Stage 1: CSV import to SQLite (external prompt/tooling)"] --> B["Stage 2: Draft generation update in SQLite (external prompt/tooling)"]
+            B --> C["Open browser UI at /"]
+            C --> D["GET /api/stats + GET /api/queue"]
+            D --> E{Queue empty?}
+            E -->|Yes| F["Show empty state"]
+            E -->|No| G["Render current firm context + draft"]
+
+            G --> H{User action}
+            H -->|Save edits| I["POST /api/regen/{firm_id}"]
+            I --> G
+
+            H -->|Skip| J["POST /api/skip/{firm_id}"]
+            J --> K["db.mark_skipped: firms.email_status='skipped' + skip_log insert"]
+            K --> L["Advance to next firm"]
+
+            H -->|Send| M["POST /api/send/{firm_id}"]
+            M --> N{"Already sent? (sent_log email check)"}
+            N -->|Yes| O["HTTP 409 duplicate guard"]
+            O --> L
+            N -->|No| P["email_sender.send_email(...)"]
+            P --> Q{"DRY_RUN?"}
+            Q -->|true| R["Simulate send and log"]
+            Q -->|false| S["SMTP send via smtplib"]
+            R --> T["db.mark_sent: firms.email_status='sent' + sent_log insert"]
+            S --> T
+            T --> L
+
+            L --> U{More firms in local queue?}
+            U -->|Yes| G
+            U -->|No| D
+        </div>
+
+        <hr>
+
+        <h2>2. Core Workflows Explained</h2>
+
+        <h3>A. API Orchestration Layer (<code>app.py</code>)</h3>
+        <ol>
+            <li><strong>Startup:</strong> <code>init_db()</code> runs on app startup and ensures tables exist.</li>
+            <li><strong>Queue read:</strong> <code>/api/queue</code> returns only drafted firms not present in <code>sent_log</code>.</li>
+            <li><strong>Send:</strong> <code>/api/send/{firm_id}</code> validates firm, checks dedup, calls SMTP abstraction, then writes sent records.</li>
+            <li><strong>Skip:</strong> <code>/api/skip/{firm_id}</code> marks a firm skipped without creating send records.</li>
+            <li><strong>Regen (save edits):</strong> <code>/api/regen/{firm_id}</code> updates <code>draft_subject</code> and <code>draft_body</code>.</li>
+            <li><strong>Export:</strong> <code>/api/export</code> streams sent history as CSV.</li>
+        </ol>
+
+        <h3>B. Database Logic Layer (<code>db.py</code>)</h3>
+        <p>
+            SQLite is the source of truth for queue, sent history, skip history, and validation traces.
+            All business state transitions are persisted here.
+        </p>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Table</th>
+                    <th>Purpose</th>
+                    <th>Key Columns</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><code>firms</code></td>
+                    <td>Master entity for each target firm and its draft state.</td>
+                    <td><code>email</code>, <code>raw_fields</code>, <code>derived_fields</code>, <code>draft_subject</code>, <code>draft_body</code>, <code>email_status</code></td>
+                </tr>
+                <tr>
+                    <td><code>sent_log</code></td>
+                    <td>Immutable audit log of send events (real or dry-run).</td>
+                    <td><code>email</code>, <code>subject</code>, <code>body_sent</code>, <code>dry_run</code>, <code>sent_at</code></td>
+                </tr>
+                <tr>
+                    <td><code>skip_log</code></td>
+                    <td>Audit log for manually skipped firms.</td>
+                    <td><code>email</code>, <code>skipped_at</code>, <code>reason</code></td>
+                </tr>
+                <tr>
+                    <td><code>validation_log</code></td>
+                    <td>Reserved for quality/validation checks in upstream pipeline.</td>
+                    <td><code>issues_found</code>, <code>corrections</code>, <code>verdict</code></td>
+                </tr>
+            </tbody>
+        </table>
+
+        <h3>C. Send Engine (<code>email_sender.py</code>)</h3>
+        <ol>
+            <li>If <code>DRY_RUN=true</code>: no real SMTP call; content is logged and response is success.</li>
+            <li>If <code>DRY_RUN=false</code>: send via <code>smtplib</code> with TLS and credentials from <code>.env</code>.</li>
+            <li>Structured result object drives API behavior: success path persists sent record, error path returns 500.</li>
+        </ol>
+
+        <h3>D. Frontend Session Controller (<code>static/app.js</code>)</h3>
+        <ol>
+            <li>Loads stats and queue on boot.</li>
+            <li>Renders one firm at a time (context panel + editable draft panel).</li>
+            <li>Action handlers call send/skip/regen endpoints and advance index.</li>
+            <li>Keyboard shortcuts: <code>Enter</code> send, <code>S</code> skip, <code>R</code> save edits, <code>E</code> focus body.</li>
+            <li>Progress bar is derived from <code>stats</code> response, not local assumptions.</li>
+        </ol>
+
+        <hr>
+
+        <h2>3. Internal Architecture and Data Flow</h2>
+        <div class="mermaid">
+            flowchart TD
+            Browser["Browser UI (static/index.html + static/app.js)"] -->|HTTP| FastAPI["FastAPI app (app.py)"]
+
+            subgraph API Endpoints
+            FastAPI --> Q1["GET /api/queue"]
+            FastAPI --> Q2["GET /api/stats"]
+            FastAPI --> Q3["GET /api/firm/{id}"]
+            FastAPI --> Q4["POST /api/send/{id}"]
+            FastAPI --> Q5["POST /api/skip/{id}"]
+            FastAPI --> Q6["POST /api/regen/{id}"]
+            FastAPI --> Q7["GET /api/export"]
+            end
+
+            subgraph Persistence
+            DB["SQLite (DB_PATH, WAL mode)"]
+            Firms["firms"]
+            Sent["sent_log"]
+            Skip["skip_log"]
+            Validate["validation_log"]
+            DB --> Firms
+            DB --> Sent
+            DB --> Skip
+            DB --> Validate
+            end
+
+            Q1 --> DB
+            Q2 --> DB
+            Q3 --> DB
+            Q5 --> DB
+            Q6 --> DB
+            Q7 --> DB
+
+            Q4 --> Dedup["is_already_sent(email)"]
+            Dedup -->|not sent| Sender["email_sender.send_email"]
+            Dedup -->|already sent| Conflict["409 conflict"]
+            Sender --> SMTP["SMTP server (Gmail/Office365/custom)"]
+            Sender --> DB
+        </div>
+
+        <hr>
+
+        <h2>4. Deterministic Guardrails</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Guardrail</th>
+                    <th>Where enforced</th>
+                    <th>Why it matters</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Duplicate prevention by email</td>
+                    <td><code>/api/send</code> + <code>db.is_already_sent</code> + queue query filter</td>
+                    <td>Prevents double outreach to the same address even if status drifts.</td>
+                </tr>
+                <tr>
+                    <td>Dry-run safety switch</td>
+                    <td><code>config.py</code> and <code>email_sender.py</code></td>
+                    <td>Allows full end-to-end rehearsal without sending external emails.</td>
+                </tr>
+                <tr>
+                    <td>Single source of state truth</td>
+                    <td><code>db.py</code> only</td>
+                    <td>Avoids hidden in-memory state and keeps full auditability.</td>
+                </tr>
+                <tr>
+                    <td>Sequential operator workflow</td>
+                    <td><code>static/app.js</code> queue index + API writes</td>
+                    <td>Keeps send session controlled, predictable, and easy to recover.</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <hr>
+
+        <h2>5. API Surface (Current)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Endpoint</th>
+                    <th>Main logic</th>
+                    <th>Responses to know</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><code>GET /api/queue</code></td>
+                    <td>Returns drafted firms excluding any email in <code>sent_log</code>.</td>
+                    <td><code>200 []</code> when empty.</td>
+                </tr>
+                <tr>
+                    <td><code>GET /api/stats</code></td>
+                    <td>Computes queued/sent/skipped totals from DB.</td>
+                    <td><code>200 {total, sent, dry_run_sent, skipped, queued}</code>.</td>
+                </tr>
+                <tr>
+                    <td><code>POST /api/send/{id}</code></td>
+                    <td>Firm lookup -> dedup -> send_email -> mark_sent.</td>
+                    <td><code>200</code>, <code>404</code>, <code>409</code>, <code>500</code>.</td>
+                </tr>
+                <tr>
+                    <td><code>POST /api/skip/{id}</code></td>
+                    <td>Firm lookup -> mark_skipped.</td>
+                    <td><code>200</code>, <code>404</code>.</td>
+                </tr>
+                <tr>
+                    <td><code>POST /api/regen/{id}</code></td>
+                    <td>Updates draft subject/body only (LLM placeholder path).</td>
+                    <td><code>200</code>, <code>404</code>.</td>
+                </tr>
+                <tr>
+                    <td><code>GET /api/export</code></td>
+                    <td>Streams sent log rows as CSV attachment.</td>
+                    <td><code>200 text/csv</code>.</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <hr>
+
+        <h2>6. State Transition Model</h2>
+        <div class="mermaid">
+            stateDiagram-v2
+            [*] --> drafted
+            drafted --> sent: POST /api/send success
+            drafted --> skipped: POST /api/skip
+            skipped --> drafted: external re-queue pipeline
+            sent --> [*]
+            skipped --> [*]
+        </div>
+
+        <h2>7. Environment Toggles and Deployment Notes</h2>
+        <ul>
+            <li><code>DRY_RUN=true</code>: safe rehearsal mode, no external emails are sent.</li>
+            <li><code>DRY_RUN=false</code>: live mode, SMTP credentials required.</li>
+            <li><code>DB_PATH</code>: allows local or shared DB placement depending on deployment model.</li>
+            <li><code>EMAIL_BACKEND</code>: currently SMTP path is active.</li>
+        </ul>
+
+        <pre><code>Recommended operator flow:
+1) Run import/draft pipeline (stages 1 and 2) to populate firms as drafted
+2) Launch FastAPI and open UI
+3) Process queue with Send/Skip/Save edits
+4) Export sent_log CSV for reporting/audit
+5) Back up outreach.db after each send session
+</code></pre>
+    </div>
+</body>
+</html>
